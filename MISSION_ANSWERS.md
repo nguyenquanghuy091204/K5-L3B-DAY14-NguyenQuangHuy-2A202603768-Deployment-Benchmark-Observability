@@ -200,6 +200,46 @@ Sau khi test xong đã dọn sạch stack bằng `docker compose -p k5-day14-doc
 
 ---
 
+## Part 3: Cloud Deployment
+
+### Exercise 3.1: Railway deployment (Agent Part 6 — `06-lab-complete/`)
+
+- **Platform:** Railway (Docker build từ `06-lab-complete/` + Railway Redis)
+- **URL:** https://day14-production-b24d3c44.up.railway.app
+- **Chi tiết triển khai & lệnh test:** [DEPLOYMENT.md](DEPLOYMENT.md)
+- **Screenshots:**
+  - [Deployment dashboard](screenshots/dashboard.png)
+  - [Service running](screenshots/running.png)
+  - [Test results](screenshots/test.png)
+- **Kết quả chạy 4 lệnh tự kiểm CP6:**
+  - `GET /health` → `200`
+  - `GET /ready` → `200` (xác nhận agent kết nối thành công tới Redis trên Railway)
+  - `POST /ask` (không có header `X-API-Key`) → `401`
+  - `POST /ask` (có header `X-API-Key` hợp lệ) → `200`
+
+### Exercise 3.2: So sánh `railway.toml` với `render.yaml`
+
+Đối chiếu `03-cloud-deployment/railway/railway.toml`, `06-lab-complete/railway.toml` và `03-cloud-deployment/render/render.yaml`:
+
+| Tiêu chí | `railway.toml` | `render.yaml` | Vì sao khác nhau? |
+|---|---|---|---|
+| **Định dạng & Phạm vi** | TOML, cấu hình **từng service riêng lẻ** (`[build]`, `[deploy]`). | YAML (Blueprint — Infrastructure as Code), khai báo **nhiều service cùng lúc** (`services:` gồm cả `web` và `redis`) trong 1 file. | Railway ưu tiên cấu hình gọn nhẹ cho từng service qua CLI/UI; Render dùng Blueprint để quản lý đồng bộ toàn bộ stack từ Git. |
+| **Build & Runtime** | Chọn `builder = "DOCKERFILE"` hoặc `"NIXPACKS"`, `dockerfilePath`, `startCommand`. | Khai báo `runtime: python` hoặc `docker`, `buildCommand`, `startCommand`, `region`, `plan` (`free`/`starter`...). | Render yêu cầu khai báo tường minh region, gói tài nguyên và lệnh build/start ngay trong file Blueprint. |
+| **Health check & Restart** | `healthcheckPath = "/health"`, `healthcheckTimeout = 30`, `restartPolicyType = "ON_FAILURE"`, `restartPolicyMaxRetries = 3`. | `healthCheckPath: /health`, `autoDeploy: true`. | Railway cho cấu hình chi tiết chính sách retry khi crash; Render tự quản lý health check và auto-deploy từ GitHub. |
+| **Biến môi trường & Secrets** | Không khai báo biến/secret trong `railway.toml` — quản lý qua Railway Dashboard hoặc `railway variables set`. | Khai báo danh sách `envVars:` trực tiếp trong YAML; secret dùng `sync: false` (nhập tay trên dashboard) hoặc `generateValue: true` (Render tự sinh), không ghi giá trị thật. | Cả hai đều tuân thủ 12-Factor (không commit secret vào Git), riêng Render cho phép định nghĩa luôn liên kết service (`fromService`) trong file IaC. |
+
+### Exercise 3.3: GCP Cloud Run CI/CD Pipeline (`03-cloud-deployment/production-cloud-run/`)
+
+Đọc `cloudbuild.yaml` và `service.yaml`:
+- Khi có commit push lên nhánh `main`, **Google Cloud Build** (`cloudbuild.yaml`) tự động chạy pipeline 4 bước tuần tự (`waitFor`):
+  1. **`test`**: dùng image `python:3.11-slim` cài `requirements.txt` + `pytest` và chạy bộ test (`pytest tests/`).
+  2. **`build`**: build Docker image có tận dụng layer cache (`--cache-from`), gắn 2 tag `:$COMMIT_SHA` và `:latest`.
+  3. **`push`**: đẩy toàn bộ tag lên Container Registry (`gcr.io/$PROJECT_ID/ai-agent`).
+  4. **`deploy`**: chạy `gcloud run deploy` triển khai image `:$COMMIT_SHA` lên Cloud Run (`asia-southeast1`), mở public endpoint, đặt `min-instances=1` (tránh cold start), `max-instances=10`, `512Mi` RAM / `1 CPU` và nạp secret từ **Secret Manager** (`--set-secrets`).
+- File **`service.yaml`** khai báo service Cloud Run theo chuẩn Knative IaC (`serving.knative.dev/v1`), bổ sung `containerConcurrency: 80`, tham chiếu secret qua `secretKeyRef`, cùng `livenessProbe` (`/health`) và `startupProbe` (`/ready`).
+
+---
+
 ## Part 4: API Security
 
 ### Exercise 4.1: API Key authentication (`04-api-gateway/develop/app.py`)
@@ -508,8 +548,11 @@ Kết quả chạy `python3 check_production_ready.py` đầy đủ (có Docker,
 
 *(Cập nhật mỗi lần dùng AI hỗ trợ câu trả lời hoặc code Part 6 theo `RULES.md`: hỏi gì, nhận gì, tự sửa và tự kiểm tra thế nào.)*
 
-- **CP1:** Hỏi AI hướng dẫn thực hiện CP1 và đối chiếu các anti-pattern giữa `develop/app.py` và `production/app.py`. Đã tự chạy cả hai bản trên WSL2, gọi `curl` kiểm chứng trực tiếp và tự đối chiếu từng dòng code trong repo trước khi ghi câu trả lời.
+- **CP1:** Hỏi đối chiếu các anti-pattern giữa `develop/app.py` và `production/app.py`. Đã tự chạy cả hai bản trên WSL2, gọi `curl` kiểm chứng trực tiếp và tự đối chiếu từng dòng code trong repo trước khi ghi câu trả lời.
 - **CP2:** Dùng AI để hướng dẫn quy trình CP2, build thật 2 image (`my-agent:develop` = `1.67 GB`, `my-agent:advanced` = `240 MB`, giảm `85.6%`), chạy container `develop` và Docker Compose stack `k5-day14-docker` (4 services: `nginx`, `agent`, `redis`, `qdrant`), test trực tiếp qua Nginx và cập nhật kết quả thực tế vào `MISSION_ANSWERS.md`.
 - **CP3:** Dùng AI để hướng dẫn quy trình CP3, chạy thật cả 2 bản `04-api-gateway/develop/app.py` (`AGENT_API_KEY=secret-key-123`) và `04-api-gateway/production/app.py` (`POST /auth/token` với `student`/`demo123`) trên WSL2, thu thập output `curl -i` thực tế cho các mã `401`, `403`, `200`, `429` (đã che token) và cập nhật vào `MISSION_ANSWERS.md`.
 - **CP4:** Dùng AI để hướng dẫn quy trình CP4, chạy thật `05-scaling-reliability/develop/app.py` (test `/health`, `/ready` và graceful shutdown với `SIGTERM` trên WSL2) và chạy stack 3 instance `k5-day14-scaling` + `python3 test_stateless.py` (cả 3 instance `instance-097f95`, `instance-62349f`, `instance-561d7d` phục vụ cùng session và giữ đủ 10 messages qua Redis), sau đó ghi kết quả thực tế vào `MISSION_ANSWERS.md`.
 - **CP5:** Dùng AI để triển khai các TODO trong `06-lab-complete/` (`app/config.py`, `redis_client.py`, `auth.py`, `rate_limiter.py`, `cost_guard.py`, `main.py`, `Dockerfile`, `docker-compose.yml`, `.dockerignore`, `.env.example`, `railway.toml`), không sửa `check_production_ready.py`. Đã chạy thật `python3 check_production_ready.py` chế độ đầy đủ trên WSL2 với Docker đạt `PASS 12/12` (`41/41 checks passed`, image `297 MB`, `docker stop` `1.4s` exit code `0`) và dán kết quả vào `MISSION_ANSWERS.md`.
+- **CP6:** Dùng AI để hướng dẫn quy trình deploy `06-lab-complete/` lên Railway kèm Redis, chuẩn hóa `DEPLOYMENT.md`, so sánh `railway.toml` vs `render.yaml` và phân tích `cloudbuild.yaml`/`service.yaml`. Đã tự deploy lên Railway (`https://day14-production-b24d3c44.up.railway.app`), cấu hình biến môi trường trên Dashboard, kiểm tra 4 lệnh tự kiểm (`200/200/401/200`) và chụp đủ 3 ảnh trong `screenshots/`.
+- **CP7:** Dùng AI để thêm metric `agent_question_length_chars` vào `develop/app.py`, tạo workflow CI `.github/workflows/eval.yml`, chạy thật 7 bài load test (4 mức concurrency + 3 mức `MOCK_SLOW_RATE`) và 3 bài eval, và điền chính xác số liệu từ 10 file JSON vào `BENCHMARK_REPORT.md`.
+- **CP8:** Dùng AI để sửa lỗi thiếu `ENV PYTHONUSERBASE=/home/agent/.local` trong `production/Dockerfile`, chạy `promtool test rules` (`SUCCESS`), chạy thật Locust headless scaling 1 vs 3. Tự chụp 4 ảnh Part 7 trên trình duyệt và dọn stack sau khi chụp.
